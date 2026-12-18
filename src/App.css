@@ -68,3 +68,16 @@ footer p { margin-top:6px }
   .row { gap:4px }
 }
 a { color:var(--accent) }
+.mode, details, .actions { color:var(--muted); font-size:13px }
+.mode { gap:8px; justify-content:center; margin:-10px auto 16px }
+.mode select { padding:6px; color:var(--text) }
+.actions { display:flex; flex-wrap:wrap; justify-content:center; gap:8px; align-items:center }
+.actions button,.actions a { padding:8px; background:var(--panel); border:1px solid var(--line); border-radius:9px }
+.actions button:hover { border-color:var(--accent) }
+details { margin:12px auto 20px }
+summary { cursor:pointer; padding:6px }
+dl { max-width:520px; margin:auto; text-align:left }
+dl div { display:flex; justify-content:space-between; padding:6px; border-bottom:1px solid var(--line) }
+dd { color:var(--text); text-align:right; overflow-wrap:anywhere }
+.bar select { max-width:100% }
+.overlay[role=alert] { margin:0; color:white; overflow:auto }

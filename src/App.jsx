@@ -4,7 +4,16 @@ import Header from './components/Header'
 import UrlInput from './components/UrlInput'
 import VideoPlayer from './components/VideoPlayer'
 import RecentVideos, { readHistory } from './components/RecentVideos'
-import { detectVideoType } from './utils/detectVideoType'
+import { detectVideoType, modes } from './utils/detectVideoType'
+
+const samples = {
+  MP4:'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4',
+  WebM:'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.webm',
+  HLS:'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8',
+  DASH:'https://dash.akamaized.net/akamai/bbb_30fps/bbb_30fps.mpd',
+  YouTube:'https://www.youtube.com/watch?v=M7lc1UVf-VE',
+  Vimeo:'https://vimeo.com/76979871'
+}
 
 const formats = { YouTube:Youtube, Vimeo:Video, MP4:Film, WebM:Tv, HLS:Radio, DASH:Layers, 'Google Drive':HardDrive }
 function preference(key) {
@@ -18,7 +27,7 @@ export default function App() {
   const [items, setItems] = useState(() => enabled ? readHistory() : [])
   const [warning, setWarning] = useState('')
   const [value, setValue] = useState('')
-  const [error, setError] = useState('')
+  const [mode, setMode] = useState('auto')
   const [source, setSource] = useState(null)
   const [session, setSession] = useState(0)
 
@@ -32,12 +41,11 @@ export default function App() {
   }
   function change(text) {
     setValue(text)
-    setError('')
   }
-  function play(url) {
+  function play(url, selected = 'auto') {
     change(url)
-    const next = detectVideoType(url)
-    if (next.error) return setError(next.error)
+    setMode(selected)
+    const next = detectVideoType(url,selected)
     setSource(next)
     setSession(n => n + 1)
     if (enabled && next.history) {
@@ -51,11 +59,21 @@ export default function App() {
     <main>
       <h1>Paste. Play. <span>Stream.</span></h1>
       <p>Your universal online video player. Paste a supported video link and start watching instantly.</p>
-      <UrlInput value={value} change={change} submit={play} error={error}/>
-      <VideoPlayer key={session} source={source} retry={() => play(source.url)}/>
+      <UrlInput value={value} change={change} submit={url => play(url,mode)}/>
+      <label className="mode">Player type
+        <select id="mode" value={mode} onChange={e => setMode(e.target.value)}>
+          {Object.entries(modes).map(([key,label]) => <option key={key} value={key}>{label}</option>)}
+        </select>
+      </label>
+      <VideoPlayer key={session} source={source} retry={() => play(source.url,mode)}/>
       <div className="sources">Supports
         {Object.entries(formats).map(([name, Icon]) => <span key={name}><Icon/>{name}</span>)}
       </div>
+      <details><summary>Test Videos</summary>
+        <div className="actions">{Object.entries(samples).map(([name,url]) =>
+          <button key={name} onClick={() => play(url)}>{name} · Load Test Video</button>)}</div>
+        <p>Google Drive sample unavailable. Use a file you have permission to preview.</p>
+      </details>
       <RecentVideos enabled={enabled} items={items} save={save} play={play} toggle={() => {
         if (enabled) save([])
         store('history', !enabled)

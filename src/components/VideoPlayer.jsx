@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { LoaderCircle, Play, Radio, RotateCcw, MonitorPlay } from 'lucide-react'
 
-const unavailable = 'Cannot play this link. Check the format, permissions, link expiry and cross-origin access (CORS).'
-const network = 'Stream interrupted. Check your connection and source availability.'
+import { embedPlayer } from '../utils/embedPlayer'
+import { mediaPlayer } from '../utils/mediaPlayer'
 
 function Empty() {
   return <div className="overlay empty">
@@ -18,111 +18,118 @@ function Empty() {
   </div>
 }
 
+const links = { youtube:'Watch on YouTube', vimeo:'Open on Vimeo', 'google-drive':'Open in Google Drive' }
+const busy = ['Validating','Loading','Buffering']
+
 export default function VideoPlayer({ source, retry }) {
-  const video = useRef(null)
-  const selectQuality = useRef(null)
-  const [levels, setLevels] = useState([])
-  const [live, setLive] = useState(source?.live)
-  const [status, setStatus] = useState(source ? 'Loading' : 'Ready')
-  const [error, setError] = useState('')
+  const host = useRef(null)
+  const [status,setStatus] = useState(source ? 'Validating' : 'Idle')
+  const [details,setDetails] = useState({})
+  const [error,setError] = useState(null)
+  const [menus,setMenus] = useState({})
+  const [notice,setNotice] = useState('')
+  const [copy,setCopy] = useState('')
+  const iframe = source?.capabilities.iframe
 
   useEffect(() => {
-    if (!source || source.embed) return
-    const el = video.current
-    let disposed = false
-    let destroy
-    const fail = message => { if (!disposed) setError(message) }
-    function play() {
-      if (disposed) return
-      el.play().catch(e => {
-        if (disposed || e.name === 'AbortError') return
-        if (e.name === 'NotAllowedError') setStatus('Press play')
-        else fail(unavailable)
-      })
+    if (!source) return
+    if (source.error) {
+      setStatus(source.provider === 'unsupported' ? 'Unsupported' : 'Error')
+      setError({code:source.provider,message:source.error})
+      return
     }
-    async function start() {
-      const { type, url } = source
-      if (type === 'HLS') {
-        const { default: Hls } = await import('hls.js')
-        if (disposed) return
-        if (!Hls.isSupported()) {
-          if (!el.canPlayType('application/vnd.apple.mpegurl')) return fail('This browser cannot play HLS streams.')
-          el.src = url
-          return play()
-        }
-        const hls = new Hls()
-        destroy = () => hls.destroy()
-        hls.on(Hls.Events.ERROR, (_, info) => {
-          if (info.fatal) fail(info.response?.code === 404 ? 'Stream resource not found.' : unavailable)
-        })
-        hls.on(Hls.Events.LEVEL_LOADED, (_, data) => setLive(data.details.live))
-        hls.on(Hls.Events.MANIFEST_PARSED, () => {
-          setLevels(hls.levels)
-          selectQuality.current = index => { hls.currentLevel = index }
-          play()
-        })
-        hls.attachMedia(el)
-        hls.loadSource(url)
-      } else if (type === 'DASH') {
-        if (!window.MediaSource && !window.ManagedMediaSource) return fail('DASH requires browser Media Source support.')
-        const { MediaPlayer } = await import('dashjs')
-        if (disposed) return
-        const player = MediaPlayer().create()
-        destroy = () => player.destroy()
-        player.updateSettings({ debug: { logLevel:0 } })
-        player.on(MediaPlayer.events.ERROR, () => fail(unavailable))
-        player.on(MediaPlayer.events.STREAM_INITIALIZED, () => {
-          if (disposed) return
-          setLive(player.isDynamic())
-          setLevels(player.getRepresentationsByType('video'))
-          selectQuality.current = index => {
-            player.updateSettings({ streaming:{ abr:{ autoSwitchBitrate:{ video:index < 0 } } } })
-            if (index >= 0) player.setRepresentationForTypeByIndex('video', index)
-          }
-        })
-        player.initialize(el, url, false)
-        play()
-      } else {
-        el.src = url
-        play()
-      }
+    const controller = new AbortController()
+    const { signal } = controller
+    let timer
+    let current
+    function fail(code,message) {
+      if (signal.aborted) return
+      clearTimeout(timer)
+      setStatus(code === 'UNSUPPORTED' ? 'Unsupported' : 'Error')
+      setError({code,message})
+      setNotice('')
+      setMenus({})
+      controller.abort()
     }
-    start().catch(() => fail('Could not initialize playback. Check your connection and browser support.'))
+    function state(label) {
+      if (signal.aborted || current === label) return
+      current = label
+      clearTimeout(timer)
+      if (busy.includes(label)) timer = setTimeout(() => fail('TIMEOUT','Playback timed out. Check your connection or try another player type.'),25000)
+      if (label === 'Playing') setNotice('')
+      setStatus(label)
+    }
+    function info(data) {
+      if (!signal.aborted) setDetails(prev => ({...prev,...data}))
+    }
+    function tracks(name,list,select) {
+      if (!signal.aborted) setMenus(prev => ({...prev,[name]:{list,select}}))
+    }
+    function blocked() {
+      if (signal.aborted) return
+      state('Ready')
+      setNotice('Autoplay was blocked. Press play in the player.')
+    }
+    const start = iframe ? embedPlayer : mediaPlayer
+    state(source.provider === 'unknown' ? 'Validating' : 'Loading')
+    start(host.current, source, {signal,state,info,fail,blocked,tracks})
+      .catch(() => fail('INIT','Player initialization failed. Check connectivity and browser permissions.'))
     return () => {
-      disposed = true
-      destroy?.()
-      el.pause()
-      el.removeAttribute('src')
-      el.load()
+      clearTimeout(timer)
+      controller.abort()
     }
-  }, [source])
+  }, [source,iframe])
 
-  const busy = ['Loading','Buffering'].includes(status)
+  const diagnostics = {
+    Provider:source?.provider || 'None',
+    Engine:iframe ? source.type + (source.provider === 'google-drive' ? ' preview' : ' API') : details.engine || 'Pending',
+    Status:status,
+    Browser:window.MediaSource || window.ManagedMediaSource ? 'Media Source available' : 'Native video and embeds only',
+    Resolution:details.resolution || 'Unknown',
+    Duration:Number.isFinite(details.duration) ? Math.round(details.duration)+' seconds' : 'Unknown',
+    Live:details.live == null ? 'Unknown' : details.live ? 'Yes' : 'No',
+    Buffering:status === 'Buffering' ? 'Yes' : 'No',
+    Code:error?.code || 'None',
+    Message:error?.message || notice || 'None'
+  }
+  async function copyDetails() {
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(diagnostics,null,2))
+      setCopy('Copied')
+    } catch { setCopy('Select the details below to copy manually.') }
+  }
   return <>
     <div className="screen">
-      {!source ? <Empty/> : source.embed ?
-        <iframe title={source.type + ' player'} src={source.embed} allowFullScreen
-          allow="autoplay; encrypted-media; picture-in-picture" referrerPolicy="strict-origin-when-cross-origin"
-          onLoad={() => setStatus('Embedded')} onError={() => setError('Preview unavailable. Check embedding permissions.')}/> :
-        <video ref={video} controls playsInline
-          onPlaying={() => setStatus('Playing')} onPause={() => setStatus('Paused')}
-          onWaiting={() => setStatus('Buffering')} onEnded={() => setStatus('Ended')}
-          onCanPlay={e => { if (e.currentTarget.paused) setStatus('Press play') }}
-          onDurationChange={e => { if (e.currentTarget.duration === Infinity) setLive(true) }}
-          onError={e => setError(e.currentTarget.error?.code === 2 ? network : unavailable)}/>}
-      {error ? <div className="overlay" role="alert">{error}
-        <button className="primary" onClick={retry}><RotateCcw/> Retry</button></div>
-        : busy && <div className="overlay busy"><LoaderCircle/>{status}…</div>}
+      {!source ? <Empty/> : iframe ? <div ref={host}/> :
+        <video ref={host} controls playsInline preload="metadata"/>}
+      {error ? <div className="overlay" role="alert">{error.message}
+        {!source.error && <button className="primary" onClick={retry}><RotateCcw/> Retry Playback</button>}</div>
+        : busy.includes(status) && <div className="overlay busy"><LoaderCircle/>{status}…</div>}
     </div>
     <div className="bar">
       <span><MonitorPlay/>{source?.type || 'No source'}</span>
-      {live && <span><Radio/> LIVE</span>}
-      {levels.length > 1 && <select aria-label="Quality" onChange={e => selectQuality.current(Number(e.target.value))}>
-        <option value="-1">Auto</option>
-        {levels.map((level,i) => <option key={i} value={i}>{level.height ? level.height+'p' : 'Track '+(i+1)} · {Math.round((level.bitrate || level.bandwidth || 0)/1000)} kbps</option>)}
-      </select>}
-      <span role="status"><i className={status === 'Playing' ? 'on' : ''}/>{error ? 'Unavailable' : status}</span>
+      {details.live && <span><Radio/> LIVE</span>}
+      {Object.entries(menus).map(([name,{list,select}]) => list.length > 1 &&
+        <select key={name} aria-label={name} onChange={e => select(Number(e.target.value))}>
+          {name === 'Quality' && <option value="-1">Auto</option>}
+          {list.map((item,i) => <option key={i} value={i}>{name === 'Audio' ? item.name || item.lang || 'Audio '+(i+1)
+            : (item.height ? item.height+'p' : 'Track '+(i+1))+' · '+Math.round((item.bitrate || item.bandwidth || 0)/1000)+' kbps'}</option>)}
+        </select>)}
+      <span role="status"><i className={status === 'Playing' ? 'on' : ''}/>{status}</span>
     </div>
-    {source?.embed && <p>Private videos and disabled embeds may prevent playback. <a href={source.url} target="_blank" rel="noreferrer">Open original</a></p>}
+    {notice && <p>{notice}</p>}
+    {source?.provider === 'google-drive' && <p>Drive controls previews. Missing files, unsupported formats or sign-in requirements can prevent playback.</p>}
+    <div className="actions">
+      {error && <>
+        <button onClick={() => document.querySelector('.entry input').select()}>Change Video URL</button>
+        <button onClick={() => document.getElementById('mode').focus()}>Select Player Type</button>
+        <button onClick={copyDetails}>Copy Error Details</button>{copy}
+      </>}
+      {(iframe || error) && source?.playbackUrl && <a href={source.original || source.url} target="_blank" rel="noreferrer">
+        {links[source.provider] || 'Open Original Source'}</a>}
+    </div>
+    <details><summary>Playback diagnostics</summary>
+      <dl>{Object.entries(diagnostics).map(([key,val]) => <div key={key}><dt>{key}</dt><dd>{val}</dd></div>)}</dl>
+    </details>
   </>
 }
