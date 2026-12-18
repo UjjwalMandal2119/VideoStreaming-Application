@@ -43,7 +43,7 @@ export default function App() {
     if (enabled && next.history) {
       save([{url:next.history, time:Date.now()}, ...items.filter(i => i.url !== next.history)].slice(0,10))
     }
-    document.querySelector('main').scrollIntoView({block:'start'})
+    document.querySelector('.screen').scrollIntoView({block:'nearest'})
   }
 
   return <div className={light ? 'app light' : 'app'}>

@@ -42,10 +42,14 @@ export default function VideoPlayer({ source, retry }) {
     }
     async function start() {
       const { type, url } = source
-      if (type === 'HLS' && !el.canPlayType('application/vnd.apple.mpegurl')) {
+      if (type === 'HLS') {
         const { default: Hls } = await import('hls.js')
         if (disposed) return
-        if (!Hls.isSupported()) return fail('This browser cannot play HLS streams.')
+        if (!Hls.isSupported()) {
+          if (!el.canPlayType('application/vnd.apple.mpegurl')) return fail('This browser cannot play HLS streams.')
+          el.src = url
+          return play()
+        }
         const hls = new Hls()
         destroy = () => hls.destroy()
         hls.on(Hls.Events.ERROR, (_, info) => {
@@ -103,7 +107,7 @@ export default function VideoPlayer({ source, retry }) {
         <video ref={video} controls playsInline
           onPlaying={() => setStatus('Playing')} onPause={() => setStatus('Paused')}
           onWaiting={() => setStatus('Buffering')} onEnded={() => setStatus('Ended')}
-          onCanPlay={e => setStatus(e.currentTarget.paused ? 'Press play' : 'Playing')}
+          onCanPlay={e => { if (e.currentTarget.paused) setStatus('Press play') }}
           onDurationChange={e => { if (e.currentTarget.duration === Infinity) setLive(true) }}
           onError={e => setError(e.currentTarget.error?.code === 2 ? network : unavailable)}/>}
       {error ? <div className="overlay" role="alert">{error}
